@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>GK English Game — Final</title>
+<style>
+  :root{--bg1:#071428;--bg2:#0b3d91;--card:#0f2746;}
+  body{margin:0;min-height:100vh;background:linear-gradient(180deg,var(--bg1),var(--bg2));color:#fff;font-family:Inter,system-ui,Arial;text-align:center;}
+  h1{margin:18px 0 6px;font-weight:600}
+  #scoreboard{position:absolute;top:14px;right:18px;font-size:18px}
+  #timer{position:absolute;top:54px;right:18px;font-size:20px;font-weight:700;color:#ffd166}
+  #game-wrap{width:760px;max-width:96%;margin:110px auto 40px;position:relative}
+  #word{background:rgba(255,255,255,0.03);padding:18px 22px;border-radius:10px;font-size:28px;margin-bottom:10px;display:inline-block}
+  #info{color:#ffd; margin:8px 0 22px;font-size:15px}
+  #kicker{font-size:42px;position:absolute;top:86px;left:50%;transform:translateX(-50%) translateY(-8px)}
+  #playfield{height:460px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(0,0,0,0.05));border-radius:12px;padding-top:24px;position:relative;overflow:hidden}
+  #ball{position:absolute;top:170px;left:50%;transform:translateX(-50%);font-size:34px;transition:top 0.55s ease,left 0.45s ease}
+  #gk{position:absolute;bottom:140px;left:50%;transform:translateX(-50%);font-size:56px;transition:left .2s ease}
+  .choices{position:absolute;bottom:34px;width:100%;display:flex;justify-content:center;gap:48px}
+  .choice{background:rgba(255,255,255,0.04);padding:14px 26px;border-radius:10px;font-size:20px;min-width:180px}
+  #feedback{margin-top:12px;height:24px;font-weight:700}
+  .paused{position:absolute;top:45%;left:50%;transform:translate(-50%,-50%);font-size:40px;color:#ff6666;display:none}
+  /* responsive */
+  @media (max-width:640px){
+    #kicker{top:70px;font-size:34px}
+    #gk{font-size:44px}
+    .choice{min-width:120px;font-size:16px}
+    #word{font-size:22px}
+  }
+</style>
+</head>
+<body>
+  <h1>⚽ GK English Defense — FINAL</h1>
+  <div id="scoreboard">점수: <span id="score">0</span></div>
+  <div id="timer">TIME: <span id="time">5</span></div>
+
+  <div id="game-wrap">
+    <div id="word">Press Space to Start</div>
+    <div id="info">스페이스바를 눌러야 정답으로 인식됩니다!</div>
+    <div id="kicker">🥾</div>
+
+    <div id="playfield">
+      <div id="ball">⚽</div>
+      <div id="gk">🧤</div>
+
+      <div class="choices">
+        <div class="choice" id="leftChoice">왼쪽</div>
+        <div class="choice" id="centerChoice">가운데</div>
+        <div class="choice" id="rightChoice">오른쪽</div>
+      </div>
+    </div>
+
+    <div id="feedback"></div>
+    <div class="paused" id="paused">⏸ Paused</div>
+  </div>
+
+<script>
+/* 단어 리스트 — 수능/TOEIC 빈출(샘플) */
+const WORDS = [
+  {eng:"abandon", kor:"버리다"},
+  {eng:"benefit", kor:"이익"},
+  {eng:"crucial", kor:"중요한"},
+  {eng:"determine", kor:"결정하다"},
+  {eng:"emerge", kor:"나타나다"},
+  {eng:"interpret", kor:"해석하다"},
+  {eng:"maintain", kor:"유지하다"},
+  {eng:"precise", kor:"정확한"},
+  {eng:"restore", kor:"복원하다"},
+  {eng:"superior", kor:"우수한"},
+  {eng:"typical", kor:"전형적인"},
+  {eng:"urgent", kor:"긴급한"},
+  {eng:"vital", kor:"필수적인"},
+  {eng:"contrast", kor:"대조하다"},
+  {eng:"implement", kor:"시행하다"}
+];
+
+/* DOM */
+const scoreEl = document.getElementById('score');
+const timeEl = document.getElementById('time');
+const wordEl = document.getElementById('word');
+const infoEl = document.getElementById('info');
+const ballEl = document.getElementById('ball');
+const gkEl = document.getElementById('gk');
+const leftChoice = document.getElementById('leftChoice');
+const centerChoice = document.getElementById('centerChoice');
+const rightChoice = document.getElementById('rightChoice');
+const feedbackEl = document.getElementById('feedback');
+const pausedEl = document.getElementById('paused');
+
+/* 상태 */
+let score = 0;
+let timeLeft = 5;
+let timerId = null;
+let isPlaying = false;
+let paused = false;
+
+/* GK discrete index: 0=left,1=center,2=right */
+let gkIndex = 1; // 항상 가운데에서 시작 at new round
+let correctIndex = 1; // 정답이 위치한 index (0..2)
+const posLefts = ['30%','50%','70%']; // GK/choice/ball mapping
+
+/* 초기 세팅 */
+function resetVisuals(){
+  // GK center, ball center-top
+  gkIndex = 1;
+  updateGK();
+  ballEl.style.transition = 'none';
+  ballEl.style.left = '50%';
+  ballEl.style.top = '170px';
+  // small timeout to re-enable transition for later animations
+  setTimeout(()=> ballEl.style.transition = 'top 0.55s ease,left 0.45s ease',50);
+}
+
+/* 시작/라운드 */
+function startRound(){
+  if(paused) return;
+  isPlaying = true;
+  feedbackEl.textContent = '';
+  resetVisuals();
+
+  // 랜덤 단어 선택
+  const item = WORDS[Math.floor(Math.random()*WORDS.length)];
+  wordEl.textContent = item.eng;
+
+  // choices: ensure one correct + two distractors (랜덤으로 배치)
+  // pick 2 random wrong meanings from array of kor except correct
+  const wrongPool = WORDS.map(w=>w.kor).filter(k=>k!==item.kor);
+  shuffleArray(wrongPool);
+  const choices = [item.kor, wrongPool[0], wrongPool[1]];
+  shuffleArray(choices);
+
+  leftChoice.textContent = choices[0];
+  centerChoice.textContent = choices[1];
+  rightChoice.textContent = choices[2];
+
+  correctIndex = choices.indexOf(item.kor);
+
+  // timer reset
+  timeLeft = 5;
+  timeEl.textContent = timeLeft;
+  clearInterval(timerId);
+  timerId = setInterval(()=>{
+    if(paused) return;
+    timeLeft--;
+    timeEl.textContent = timeLeft;
+    if(timeLeft<=0){
+      clearInterval(timerId);
+      // 시간초과 -> 틀린 처리
+      processResult(false);
+    }
+  },1000);
+}
+
+/* 결과 처리: gkSaved means GK matched correct => save (맞음) */
+function processResult(gkSaved){
+  clearInterval(timerId);
+  // 즉시 판정: GK가 막았으면 +5 else -2
+  if(gkSaved){
+    score += 5;
+    feedbackEl.textContent = '+5점 🎉';
+    // 즉시 공 튕기기(위로 랜덤X)
+    const randLeftPercent = (20 + Math.random()*60) + '%';
+    ballEl.style.left = randLeftPercent;
+    ballEl.style.top = '60px';
+    // 잠깐 후 원위치 및 다음라운드
+    setTimeout(()=>{
+      // 리셋 시 공 위에서 내려오는 느낌 주고 중앙 복귀
+      ballEl.style.left = '50%';
+      ballEl.style.top = '170px';
+      setTimeout(()=> startRound(),700);
+    },450);
+  } else {
+    score -= 2;
+    feedbackEl.textContent = '-2점 😢';
+    // 공 아래로 통과 (아래로)
+    let targetLeft = posLefts[correctIndex];
+    ballEl.style.left = targetLeft;
+    ballEl.style.top = '420px';
+    setTimeout(()=>{
+      // 초기화
+      ballEl.style.left = '50%';
+      ballEl.style.top = '170px';
+      setTimeout(()=> startRound(),700);
+    },500);
+  }
+  scoreEl.textContent = score;
+}
+
+/* 키 입력 제약: GK는 discrete index(0/1/2).
+   User 요구대로: 가운데면 좌/우 각각 한칸만 (중->좌/중->우),
+   왼쪽이면 오른쪽으로 최대 두칸 (왼->중->오) (연속키로 가능),
+   오른쪽도 같은 방식.
+   구현은 한 번 누르면 한 칸 이동 (연속 누르면 최대 범위 내로 이동). */
+function moveGK(direction){
+  if(!isPlaying || paused) return;
+  const cur = gkIndex;
+  if(direction === 'left'){
+    if(cur > 0) gkIndex = cur - 1; // 한칸씩
+  } else {
+    if(cur < 2) gkIndex = cur + 1;
+  }
+  updateGK();
+}
+
+/* GK 위치 업데이트 */
+function updateGK(){
+  gkEl.style.left = posLefts[gkIndex];
+  // highlight chosen option visually
+  [leftChoice, centerChoice, rightChoice].forEach((el,i)=> el.style.border = i===gkIndex? '3px solid #ffd166' : '2px solid rgba(255,255,255,0.12)');
+}
+
+/* 슛(스페이스): 공이 정답 칸으로 내려가고, 판정은 GK 위치 === correctIndex */
+function doShoot(){
+  if(!isPlaying || paused) return;
+  // 공 내려감 to correctIndex position
+  const targetLeft = posLefts[correctIndex];
+  ballEl.style.left = targetLeft;
+  ballEl.style.top = '420px';
+  // 아주 짧은 시간 뒤 판정
+  setTimeout(()=>{
+    const gkBlocked = (gkIndex === correctIndex);
+    processResult(gkBlocked);
+  },380); // 짧게 (즉시 반응 느낌)
+}
+
+/* Pause toggle via ESC */
+function togglePause(){
+  if(!isPlaying) return;
+  paused = !paused;
+  pausedEl.style.display = paused ? 'block' : 'none';
+}
+
+/* Utility: shuffle */
+function shuffleArray(arr){
+  for(let i=arr.length-1;i>0;i--){
+    const j = Math.floor(Math.random()*(i+1));
+    [arr[i],arr[j]]=[arr[j],arr[i]];
+  }
+}
+
+/* 초기값 세팅 */
+resetVisuals();
+scoreEl.textContent = score;
+
+/* 키 핸들러 */
+document.addEventListener('keydown',(e)=>{
+  if(e.code === 'Escape'){
+    togglePause();
+    return;
+  }
+  // 시작: Space when not playing
+  if(!isPlaying && e.code === 'Space'){
+    startRound();
+    return;
+  }
+  if(paused) return;
+  if(e.code === 'ArrowLeft') moveGK('left');
+  else if(e.code === 'ArrowRight') moveGK('right');
+  else if(e.code === 'Space') doShoot();
+});
+
+/* 마우스 클릭으로도 GK 위치 바꿀 수 있게 (선택성) */
+leftChoice.addEventListener('click',()=>{ if(isPlaying && !paused){ gkIndex=0; updateGK(); }});
+centerChoice.addEventListener('click',()=>{ if(isPlaying && !paused){ gkIndex=1; updateGK(); }});
+rightChoice.addEventListener('click',()=>{ if(isPlaying && !paused){ gkIndex=2; updateGK(); }});
+</script>
+</body>
+</html>
